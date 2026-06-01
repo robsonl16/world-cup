@@ -1,6 +1,7 @@
 numpy>=1.26
 pandas>=2.1
 openpyxl>=3.1
+requests>=2.31
 # scipy is required by the future MarketImpliedSource (least-squares solve of
 # team ratings from de-vigged betting lines). Pinned now so the environment is
 # ready, but not yet imported anywhere in v1.

@@ -21,13 +21,14 @@ from canonical import canon
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = _REPO_ROOT / "data"
 ELO_CSV = DATA_DIR / "elo.csv"
+FORM_CSV = DATA_DIR / "form.csv"
 OUTPUT_XLSX = _REPO_ROOT / "world_cup_pool.xlsx"
 
 # --------------------------------------------------------------------------- #
 # Simulation
 # --------------------------------------------------------------------------- #
-N_SIMS = 20_000          # configurable; 20k gives stable percentiles in a few seconds
-RANDOM_SEED = 20260611   # set to None for a fresh draw each run
+N_SIMS = 20_000  # configurable; 20k gives stable percentiles in a few seconds
+RANDOM_SEED = 20260611  # set to None for a fresh draw each run
 
 # --------------------------------------------------------------------------- #
 # Source selection
@@ -36,6 +37,28 @@ RANDOM_SEED = 20260611   # set to None for a fresh draw each run
 # "market_implied" and "market_value" are stubbed (see sources.py) and must, when
 # built, output ratings on the SAME anchored Elo scale.
 ACTIVE_SOURCE = "elo"
+
+# --------------------------------------------------------------------------- #
+# Form adjustment  (FormAdjustedSource)
+# --------------------------------------------------------------------------- #
+# FormAdjustedSource starts from a base Elo source and nudges each team up or down
+# by how much they over/under-perform their expected goals (xG) in their last
+# ~10 fixtures (see data/form.csv, populated by scripts/fetch_form.py). The
+# adjustment lands on the SAME anchored Elo scale, so the match function is unchanged.
+#
+#   off_ratio   = goals_for  / xg_for          (>1 = scoring above xG)
+#   def_ratio   = xg_against / goals_against    (>1 = conceding below opponent xG)
+#   signal      = 0.5*(off_ratio-1) + 0.5*(def_ratio-1)
+#   credibility = n_games / (n_games + FORM_SHRINK_K)
+#   delta       = clip(signal * credibility * FORM_SCALE, ±FORM_MAX_DELTA)
+#
+# FORM_SHRINK_K: Bayesian shrinkage constant. Larger => small samples count less.
+FORM_SHRINK_K = 5
+# FORM_SCALE: raw form signal -> Elo points, before the cap.
+FORM_SCALE = 150.0
+# FORM_MAX_DELTA: hard cap on the adjustment in either direction (Elo points),
+# keeping form a secondary signal rather than overriding the base rating.
+FORM_MAX_DELTA = 100.0
 
 # --------------------------------------------------------------------------- #
 # Host advantage
@@ -60,7 +83,7 @@ HOST_BONUS = 75.0
 # rate, i.e. roughly a 2.0 vs 0.9 expected scoreline — a sane spread.
 BASE_GOALS = 1.35
 GAP_TO_GOALS = 0.40
-STAGE_GOAL_FACTOR = {   # knockout football is tighter/lower-scoring than groups
+STAGE_GOAL_FACTOR = {  # knockout football is tighter/lower-scoring than groups
     "group": 1.00,
     "knockout": 0.92,
 }

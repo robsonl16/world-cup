@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import bracket
 import config
 
 # Pool-point awards (fixed by the spec — do not re-derive).
@@ -212,28 +213,15 @@ class Engine:
     def _seed_r32(self, slot_team: dict[str, np.ndarray]) -> list[tuple[np.ndarray, np.ndarray]]:
         """Build the 16 Round-of-32 pairings as (side_a, side_b) name-array tuples.
 
-        If config.BRACKET_R32 is provided, use those slot labels verbatim. Otherwise
-        seed by rating: rank all 32 qualifiers by host-adjusted Elo *per sim* and pair
-        1v32, 2v31, ... (a fixed bracket — the one documented pre-draw simplification,
-        since the real R32 mapping isn't known until the draw).
+        If config.BRACKET_R32 is provided, use those slot labels verbatim (manual
+        override). Otherwise use the official Annex C bracket: eight fixed
+        winner-vs-runner-up matchups plus the eight dynamic third-place slots
+        resolved per sim from the 495-scenario lookup table in bracket.py.
         """
-        n = self.n_sims
         if config.BRACKET_R32 is not None:
             return [(slot_team[a], slot_team[b]) for a, b in config.BRACKET_R32]
 
-        slot_labels = (
-            [f"1{g}" for g in config.GROUPS]
-            + [f"2{g}" for g in config.GROUPS]
-            + [f"3best{i}" for i in range(8)]
-        )
-        qualifiers = np.stack([slot_team[s] for s in slot_labels])  # (32, n) names
-        elos = self._elo_lookup(qualifiers)                          # (32, n)
-        seed_order = np.argsort(-elos, axis=0)                       # (32, n), best first
-        rows = np.arange(n)
-        seeded = np.empty_like(qualifiers)
-        for seed in range(32):
-            seeded[seed] = qualifiers[seed_order[seed], rows]
-        return [(seeded[k], seeded[31 - k]) for k in range(16)]
+        return bracket.r32_bracket(slot_team)
 
     # ------------------------------- run ----------------------------------- #
     def run(self) -> dict[str, np.ndarray]:
