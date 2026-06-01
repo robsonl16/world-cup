@@ -29,6 +29,7 @@ import numpy as np
 
 import bracket
 import config
+import score_models
 
 # Pool-point awards (fixed by the spec — do not re-derive).
 _GROUP_WIN, _GROUP_DRAW, _GROUP_LOSS = 3, 1, 0
@@ -69,12 +70,27 @@ class Engine:
     :meth:`run` to get each team's pool-point distribution across ``n_sims``.
     """
 
-    def __init__(self, ratings: dict[str, float], *, n_sims: int, seed: int | None) -> None:
+    def __init__(
+        self,
+        ratings: dict[str, float],
+        *,
+        n_sims: int,
+        seed: int | None,
+        score_model: score_models.ScoreModel | None = None,
+    ) -> None:
         missing = [t for t in config.ALL_TEAMS if t not in ratings]
         if missing:
             raise ValueError(f"Ratings missing for teams: {missing}")
         self.n_sims = n_sims
         self.rng = np.random.default_rng(seed)
+        # The scoreline sampler. Defaults to the config-selected model; injectable
+        # for testing or A/B comparison. It only reshapes the distribution around
+        # the match-function mean — it never moves the mean (see score_models.py).
+        self.score_model = (
+            score_models.get_score_model(config.ACTIVE_SCORE_MODEL)
+            if score_model is None
+            else score_model
+        )
         # Host-adjusted ratings used everywhere downstream.
         self.elo = {t: _host_adjusted(t, float(ratings[t])) for t in config.ALL_TEAMS}
         # Locked results, keyed by frozenset of the two team names.
@@ -101,12 +117,14 @@ class Engine:
                 np.full(self.n_sims, goals_a, dtype=np.int64),
                 np.full(self.n_sims, goals_b, dtype=np.int64),
             )
+        # Broadcast the scalar lambdas to (n_sims,) so the score model — which is
+        # shape-driven — produces one scoreline per simulated tournament.
         lam_a, lam_b = expected_goals(
             np.float64(self.elo[team_a]), np.float64(self.elo[team_b]), stage
         )
-        goals_a = self.rng.poisson(lam_a, size=self.n_sims)
-        goals_b = self.rng.poisson(lam_b, size=self.n_sims)
-        return goals_a, goals_b
+        lam_a = np.full(self.n_sims, lam_a, dtype=np.float64)
+        lam_b = np.full(self.n_sims, lam_b, dtype=np.float64)
+        return self.score_model.sample(lam_a, lam_b, self.rng)
 
     # ------------------------------ group ---------------------------------- #
     def _simulate_groups(self) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
@@ -195,8 +213,7 @@ class Engine:
         elo_a = self._elo_lookup(side_a)
         elo_b = self._elo_lookup(side_b)
         lam_a, lam_b = expected_goals(elo_a, elo_b, "knockout")
-        goals_a = self.rng.poisson(lam_a)
-        goals_b = self.rng.poisson(lam_b)
+        goals_a, goals_b = self.score_model.sample(lam_a, lam_b, self.rng)
 
         a_wins = goals_a > goals_b
         tie = goals_a == goals_b
@@ -244,6 +261,11 @@ def run_tournament_sims(
     *,
     n_sims: int = config.N_SIMS,
     seed: int | None = config.RANDOM_SEED,
+    score_model: score_models.ScoreModel | None = None,
 ) -> dict[str, np.ndarray]:
-    """Convenience wrapper: build an Engine and run it."""
-    return Engine(ratings, n_sims=n_sims, seed=seed).run()
+    """Convenience wrapper: build an Engine and run it.
+
+    ``score_model`` defaults to the one named by ``config.ACTIVE_SCORE_MODEL``;
+    pass an instance to override (e.g. to A/B two models on the same seed).
+    """
+    return Engine(ratings, n_sims=n_sims, seed=seed, score_model=score_model).run()

@@ -27,8 +27,8 @@ OUTPUT_XLSX = _REPO_ROOT / "world_cup_pool.xlsx"
 # --------------------------------------------------------------------------- #
 # Simulation
 # --------------------------------------------------------------------------- #
-N_SIMS = 20_000  # configurable; 20k gives stable percentiles in a few seconds
-RANDOM_SEED = 20260611  # set to None for a fresh draw each run
+N_SIMS = 40_000  # configurable; 20k gives stable percentiles in a few seconds
+RANDOM_SEED = None  # set to None for a fresh draw each run
 
 # --------------------------------------------------------------------------- #
 # Source selection
@@ -37,6 +37,32 @@ RANDOM_SEED = 20260611  # set to None for a fresh draw each run
 # "market_implied" and "market_value" are stubbed (see sources.py) and must, when
 # built, output ratings on the SAME anchored Elo scale.
 ACTIVE_SOURCE = "elo"
+
+# --------------------------------------------------------------------------- #
+# Score model selection  (how a pair of expected-goal rates becomes a scoreline)
+# --------------------------------------------------------------------------- #
+# The match function turns an Elo gap into per-side expected goals (lambdas); the
+# score model turns those lambdas into an actual (goals_a, goals_b) draw. Plain
+# Poisson gets the mean right but the *shape* of real football scores wrong — too
+# few 0-0/1-1 draws and tails too thin for the occasional blow-out. The non-Poisson
+# models correct that shape WITHOUT moving the mean, so the calibration anchor below
+# is untouched whichever you pick. See score_models.py.
+#
+#   "poisson"               independent Poisson per side (v1 baseline / anchor)
+#   "dixon_coles"           Poisson + low-score correction (lifts 0-0, 1-1)
+#   "neg_binom"             overdispersed per side (fatter tails: more 0s and 5+s)
+#   "dixon_coles_neg_binom" both corrections stacked
+ACTIVE_SCORE_MODEL = "dixon_coles_neg_binom"
+
+# Dixon-Coles low-score correlation. Negative => more 0-0 and 1-1 draws (and a
+# touch more 1-0/0-1), reshaping only those four cells. Empirically ~ -0.1 to -0.15
+# for men's international football; 0.0 disables the correction entirely.
+DIXON_COLES_RHO = -0.13
+
+# Negative Binomial dispersion (the Gamma shape r). Goals variance = lam + lam**2/r,
+# so SMALLER r => heavier tails (more blow-outs and more goalless games); LARGE r
+# collapses back to Poisson. ~8-12 is a mild, realistic overdispersion for football.
+NB_DISPERSION_R = 10.0
 
 # --------------------------------------------------------------------------- #
 # Form adjustment  (FormAdjustedSource)
@@ -66,7 +92,7 @@ FORM_MAX_DELTA = 100.0
 # A fixed Elo bump added to a host nation's rating *in matches it plays*. 2026 is
 # co-hosted by USA / Mexico / Canada.
 HOSTS = {"USA", "Mexico", "Canada"}
-HOST_BONUS = 75.0
+HOST_BONUS = 25.0
 
 # --------------------------------------------------------------------------- #
 # Match-function constants  (THE CALIBRATION ANCHOR)
@@ -82,7 +108,7 @@ HOST_BONUS = 75.0
 # means a 400-Elo favourite scores ~exp(0.40)=1.49x and concedes ~0.67x the base
 # rate, i.e. roughly a 2.0 vs 0.9 expected scoreline — a sane spread.
 BASE_GOALS = 1.35
-GAP_TO_GOALS = 0.40
+GAP_TO_GOALS = 0.50
 STAGE_GOAL_FACTOR = {  # knockout football is tighter/lower-scoring than groups
     "group": 1.00,
     "knockout": 0.92,
